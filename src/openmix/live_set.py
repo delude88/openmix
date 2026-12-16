@@ -1,11 +1,13 @@
 """Experimental, copy-only Live 12 adapter. Reuse an existing bypassed chain."""
 
 import gzip
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .groups import analyze
 from .reference import compare
-from .shape import VOICES, infer, main_settings, settings
+from .shape import VOICES, infer, main_settings, personalize, settings
 
 DEVICES = "DeviceChain/DeviceChain/Devices"
 MODES = {"highpass": 1, "bell": 3, "shelf": 5, "lowpass": 6}
@@ -109,6 +111,8 @@ def shape(
     out: Path | None = None,
     roles=(),
     main=False,
+    stems: Path | None = None,
+    stem_prefix: str = "",
 ) -> dict:
     if source.suffix.lower() != ".als":
         raise ValueError("Choose a Live 12 .als source.")
@@ -122,7 +126,10 @@ def shape(
             )
         if out.exists():
             raise FileExistsError(out)
+    if stem_prefix and stems is None:
+        raise ValueError("--stem-prefix requires --stems.")
     overrides = parse_roles(roles)
+    faders = {}
     try:
         with gzip.open(source, "rb") as f:
             root = ET.parse(f).getroot()
@@ -145,6 +152,19 @@ def shape(
         if name in seen:
             raise ValueError(f"Duplicate target group: {name}")
         seen.add(name)
+        if stems is not None:
+            volume = track.find("DeviceChain/Mixer/Volume")
+            if volume is None or any(
+                v.get("Id") in automated
+                for v in volume.iter()
+                if v.tag.endswith("Target")
+            ):
+                raise ValueError(f"Need a static group fader for {name}.")
+            manual = volume.find("Manual")
+            gain = float(manual.get("Value", "0")) if manual is not None else 0
+            if not math.isfinite(gain) or gain <= 0:
+                raise ValueError(f"Invalid or silent group fader for {name}.")
+            faders[name] = 20 * math.log10(gain)
         groups[name] = (
             role,
             checked_chain(track, name, ["Eq8", "Compressor2", "Reverb"], automated),
@@ -159,12 +179,17 @@ def shape(
         if bus is None:
             raise ValueError("Missing Main track.")
         master = checked_chain(bus, "Main", ["Compressor2"], automated)[0]
+    measured = (
+        analyze(stems, stem_prefix, list(groups), mix) if stems is not None else None
+    )
     analysis = compare(mix, reference)
     if analysis["mean_absolute_band_delta_db"] is None:
         raise ValueError("No common bands with usable energy.")
     plans = {}
     for name, (role, chain) in groups.items():
         plans[name] = settings(role, analysis)
+        if measured is not None:
+            personalize(plans[name], measured["groups"][name], faders[name])
         apply_chain(chain, plans[name])
     glue = main_settings(analysis) if main else None
     if main:
@@ -177,6 +202,7 @@ def shape(
             f.write(payload)
     return {
         "analysis": analysis,
+        "group_analysis": measured,
         "groups": plans,
         "skipped": skipped,
         "main": glue,

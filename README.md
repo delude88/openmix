@@ -1,8 +1,10 @@
 # OpenMix
 
-OpenMix 0.3 is a local Python CLI for comparing stereo mixes, shaping groups in a prepared Ableton Live 12 set and auditioning the result at equal loudness. It also checks phase relationships between aligned microphones.
+OpenMix 0.4 is a local Python CLI for measuring individual group renders, comparing stereo mixes, shaping groups in a prepared Ableton Live 12 set and auditioning the result at equal loudness. It also checks phase relationships between aligned microphones.
 
 The optional [Ableton Live MCP](https://github.com/wstierhout/ableton-live-mcp) bridge remains read-only in OpenMix. The experimental `shape` command works offline on a saved set. It previews changes by default and writes a new sibling set only with `--out`. Live handles rendering. Audio and project files stay local.
+
+[Hear the 0.3 listening examples](https://mannigfalter.de/openmix/0.3/) with a dry mix, the processed mix and a reference.
 
 ## Get started
 
@@ -52,11 +54,28 @@ uv run openmix shape ../audio/band.als ../audio/dry.wav ../audio/target.wav \
 
 Group detection uses words in the group name. The roles are `acoustic`, `clean`, `lead`, `rhythm`, `piano`, `texture`, `vocal`, `drums` and `bass`. Unknown or ambiguous names are skipped. Repeat `--role 'Exact group name=role'` for overrides. A recognized group without suitable slots must be prepared or explicitly skipped. Inspect nested groups to avoid processing the same signal twice.
 
-The plan combines role presets with full-mix differences. Limited EQ adjustments (up to ±1.5 dB added to the role curve) follow the low mids, presence and highs. Mix loudness shifts thresholds within ±5 dB and the crest difference adjusts ratios. The role sets pre-delay and decay. The side-energy difference trims the wet percentage within ±18% of its starting value. These heuristics cannot isolate instruments from a stereo render. Identical inputs still get the role presets. No track realignment, automatic mastering or limiter is applied.
+Without `--stems`, the 0.3 algorithm combines role presets with full-mix differences. Limited EQ adjustments (up to ±1.5 dB added to the role curve) follow the low mids, presence and highs. Mix loudness shifts thresholds within ±5 dB and the crest difference adjusts ratios. The role sets pre-delay and decay. The side-energy difference trims the wet percentage within ±18% of its starting value. These heuristics cannot isolate instruments from a stereo render. Identical inputs still get the role presets. No track realignment, automatic mastering or limiter is applied.
 
 The command checks the Live version, target names, device order, bypass state, freeze status and automation references. It preserves relative media paths by writing beside the input and refuses existing destinations. Open the copy in Live, check media and plug-ins, then render the same range as `shaped.wav`. Check peaks and audition in mono and stereo.
 
-### 3. Compare synchronized renders
+### 3. Use individual group measurements (optional, new in 0.4)
+
+From the same bypassed set, export the target groups together as **selected tracks**. Keep the full time range, even where a part drops out. Use stereo post-fader audio at the same sample rate as the dry Main render, without normalization, returns or Main processing. A 32-bit float WAV preserves headroom. Keep group faders static and pans centered for the input-level estimate. Include one file per group, for example `Band Solo guitar.wav` for the group `Solo guitar` with prefix `Band ` including the last space.
+
+```sh
+uv run openmix groups ../audio/groups --stem-prefix 'Band ' > ../audio/groups.json
+uv run openmix shape ../audio/band.als ../audio/dry.wav ../audio/target.wav \
+  --role 'Solo guitar=lead' --role 'FX=skip' --main \
+  --stems ../audio/groups --stem-prefix 'Band ' > ../audio/preview.json
+```
+
+Review the preview, then repeat the second command with `--out ../audio/measured.als`. The standalone `groups` command reads every matching WAV, AIFF or FLAC. With `shape`, each targeted group needs a full name match after prefix removal, ignoring case and Unicode composition. Missing or ambiguous names, silent groups, invalid samples, different frame counts or rates, and automated group faders stop the workflow. Equal lengths do not guarantee alignment. Confirm the start time and routing in Live.
+
+* **Signal** — Integrated LUFS and sample peaks cover the entire file. Other measurements use active 400 ms windows. The gate is 22 dB below the 95th percentile of windows above −80 dBFS RMS, with a floor of −80 dBFS. Windows shorter than 200 ms are ignored for activity. Each file needs at least one active second.
+* **Processing** — The share of energy around each bell or shelf adjusts its gain. The 75th percentile of active RMS, corrected for group fader gain, influences the compressor threshold. Median window crest influences ratio and attack. Wider groups get less reverb. The plan applies fixed settings across the song. Check gain reduction in Live because EQ precedes the compressor.
+* **Overlap** — For each simultaneously active pair, OpenMix sums twice the smaller power in each time window and band, then divides by the combined power, weighting by window duration. The score approaches one for equal power distributions. Pairs are ranked by score times shared duration. Use the strongest shared band as a listening cue. Coincident energy alone cannot establish audible masking, so the pair report never triggers cuts.
+
+### 4. Compare synchronized renders
 
 ```sh
 uv run openmix audition ../audio/dry.wav ../audio/shaped.wav --seconds 9 \

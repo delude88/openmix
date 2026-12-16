@@ -1,7 +1,10 @@
 """Plan conservative, role-dependent Live processing from stereo measurements."""
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
+
+from .reference import BANDS, EDGES
 
 
 @dataclass(frozen=True)
@@ -127,3 +130,53 @@ def main_settings(analysis):
             min(0.5, -3 - analysis["mix"]["sample_peak_dbfs"]), -12, 0.5
         ),
     }
+
+
+def personalize(plan, stem, fader_db):
+    """Refine the role plan using an isolated, dry post-fader group print."""
+    voice = VOICES[plan["role"]]
+    shares = stem["band_share_db"]
+    # Bells have finite bandwidth. Back off when little energy is available.
+    eq = plan["eq"]
+    for index in range(1, len(eq)):
+        kind, hz, db, q = eq[index]
+        if kind == "lowpass":
+            continue
+        band = BANDS[bisect_right(EDGES, hz) - 1]
+        share = shares[band]
+        if share < -55:
+            db = 0
+        elif index == 1:
+            db *= bound(1 + 0.045 * (share + 5), 0.30, 1.20)
+        elif kind == "shelf":
+            db *= bound((share + 55) / 20, 0, 1.15)
+        else:
+            db *= bound(1 - 0.034 * (share + 15), 0.62, 1.22)
+        eq[index] = (kind, hz, bound(db, -3.5, 2.5), q)
+
+    comp = plan["compressor"]
+    # The compressor sits before the group fader. Recover the estimated
+    # input level, keeping static trims separate from instrument dynamics.
+    input_db = stem["active_rms_dbfs"]["p75"] - fader_db
+    crest = stem["typical_crest_db"]
+    comp["threshold_db"] = bound(
+        0.76 * input_db + 0.24 * voice.threshold_db - 0.8, -48, -8
+    )
+    comp["ratio"] = bound(
+        comp["ratio"] + bound(0.09 * (crest - 10), -0.38, 0.35), 1.2, 2.65
+    )
+    comp["attack_ms"] = bound(voice.attack_ms + bound((crest - 11) * 1.4, -7, 7), 8, 42)
+    comp["output_db"] = round(2.4 * (1 - 1 / comp["ratio"]), 2)
+    room = plan["reverb"]
+    # Add less diffuse energy to an already wide recording.
+    room["wet_percent"] = round(
+        room["wet_percent"]
+        * bound(1 + 0.85 * (0.10 - stem["side_fraction"]), 0.65, 1.1),
+        2,
+    )
+    plan["measurement"] = {
+        "file": stem["file"],
+        "fader_db": round(fader_db, 3),
+        "estimated_input_p75_dbfs": round(input_db, 3),
+    }
+    return plan

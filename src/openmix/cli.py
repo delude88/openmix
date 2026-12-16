@@ -29,6 +29,20 @@ def main():
     shape = commands.add_parser(
         "shape", help="Plan group EQ, dynamics and depth for a prepared Live 12 set"
     )
+    groups = commands.add_parser(
+        "groups",
+        help="Measure individual aligned stereo group exports and their overlap",
+    )
+    groups.add_argument("stems", type=Path)
+    shape.add_argument(
+        "--stems", type=Path, help="Use aligned stereo exports of all target groups"
+    )
+    for cmd in (groups, shape):
+        cmd.add_argument(
+            "--stem-prefix",
+            default="",
+            help="Exact export prefix including any trailing space",
+        )
     shape.add_argument("source", type=Path)
     shape.add_argument(
         "mix", type=Path, help="Stereo render with the processing chain bypassed"
@@ -91,7 +105,11 @@ def main():
             sub.add_argument("--seconds", type=float, required=True)
     args = parser.parse_args()
     try:
-        if args.action == "reference":
+        if args.action == "groups":
+            from .groups import analyze
+
+            data = analyze(args.stems, args.stem_prefix)
+        elif args.action == "reference":
             from .reference import compare
 
             data = compare(
@@ -101,7 +119,14 @@ def main():
             from .live_set import shape
 
             data = shape(
-                args.source, args.mix, args.reference, args.out, args.role, args.main
+                args.source,
+                args.mix,
+                args.reference,
+                args.out,
+                args.role,
+                args.main,
+                args.stems,
+                args.stem_prefix,
             )
         elif args.action == "pairs":
             from .pairs import scan
