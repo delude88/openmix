@@ -1,8 +1,8 @@
 # OpenMix
 
-Local tools for checking a mix in Ableton Live and auditioning changes at equal loudness. OpenMix 0.2 is a Python command-line client. It can inspect the open set, measure timing differences between two microphones, compare audio files and build a stereo A/B reel.
+OpenMix 0.3 is a local Python CLI for comparing stereo mixes, shaping groups in a prepared Ableton Live 12 set and auditioning the result at equal loudness. It also checks phase relationships between aligned microphones.
 
-The Live integration uses [Ableton Live MCP](https://github.com/wstierhout/ableton-live-mcp) as a separate process. OpenMix itself only issues read requests. This release leaves mixing decisions and changes to the engineer. It does not record, edit or save Live sets.
+The optional [Ableton Live MCP](https://github.com/wstierhout/ableton-live-mcp) bridge remains read-only in OpenMix. The experimental `shape` command works offline on a saved set. It previews changes by default and writes a new sibling set only with `--out`. Live handles rendering. Audio and project files stay local.
 
 ## Get started
 
@@ -14,15 +14,62 @@ uv run openmix --help
 uv run python -m unittest discover -s tests -v
 ```
 
-### Compare two synchronized renders
+## From reference to listening test
 
-Bounce the same range twice with the same sample rate and time origin. Use a new output directory outside your checkout.
+### 1. Measure the starting mix
+
+Use a stereo mix and a reference you can access locally. They may have different durations, arrangements and sample rates of at least 32 kHz. Compare whole files or select corresponding passages of at least one second. Times are in seconds. Use a private folder outside the checkout for reports and audio.
 
 ```sh
-uv run openmix audition before.wav after.wav --seconds 12 --out ../listening-test
+uv run openmix reference ../audio/dry.wav ../audio/target.wav
+uv run openmix reference ../audio/dry.wav ../audio/target.wav \
+  --start 45 --reference-start 32 --seconds 20
 ```
 
-Listen to `AB.wav` for twelve seconds of A, a second of silence, then twelve seconds of B. The separate `A.wav` and `B.wav` files also line up for instant switching. Both are stereo 24-bit PCM. The command applies 10 ms fades and uses integrated loudness to attenuate the louder excerpt, reserving 2 dB of sample peak headroom. It never boosts, limits, resamples or aligns the files. Sample headroom does not guarantee a true peak ceiling. Excerpts can be 1–120 seconds long.
+Read `reference_minus_mix` as the direction toward the target. A positive presence difference means the reference has a larger fraction of its energy between 1.8 and 4.5 kHz. OpenMix measures the following properties.
+
+* Integrated loudness in LUFS, sample peak in dBFS and crest factor (sample peak minus full-range RMS in dB). Silence affects crest factor. Sample peaks can miss intersample peaks.
+* L/R correlation and side energy as a fraction of total mid/side energy. A silent channel makes correlation undefined.
+* Relative energy in eight bands from 25 Hz to 16 kHz. Stereo power spectra are summed across channels and normalized within that span. Overall gain cancels. A band more than 60 dB below the sum on either side gets a null difference. The mean absolute difference weights each usable band equally.
+
+Arrangement, instrumentation and mastering affect these values. They measure spectral distance and do not rank sound quality. The analyzer holds one decoded file at a time in memory. Use a section for very long files.
+
+### 2. Shape a prepared Live set
+
+This experimental adapter has been exercised in Live 12.4.17 Standard on macOS. Use trusted, backed-up sets. Live's internal XML format can vary between versions.
+
+1. In a working copy, put **EQ Eight → Compressor → Reverb** as the last three devices directly on each target group. Use fresh stock devices and bypass each one. The adapter reuses those slots and retains parameters outside the plan. Avoid racks, control mappings, sidechains and existing automation on the slots. For optional bus processing, put a bypassed Compressor last on Main.
+2. Save the set. Render Main to a stereo WAV with normalization off and enough headroom. Keep the same start, end, rate and routing for the second bounce.
+3. Preview the JSON plan. Review the roles and skipped groups, then specify a new sibling filename to write the copy.
+
+```sh
+uv run openmix shape ../audio/band.als ../audio/dry.wav ../audio/target.wav \
+  --role 'Solo guitar=lead' --role 'FX=skip' --main
+uv run openmix shape ../audio/band.als ../audio/dry.wav ../audio/target.wav \
+  --role 'Solo guitar=lead' --role 'FX=skip' --main \
+  --out ../audio/shaped.als > ../audio/plan.json
+```
+
+Group detection uses words in the group name. The roles are `acoustic`, `clean`, `lead`, `rhythm`, `piano`, `texture`, `vocal`, `drums` and `bass`. Unknown or ambiguous names are skipped. Repeat `--role 'Exact group name=role'` for overrides. A recognized group without suitable slots must be prepared or explicitly skipped. Inspect nested groups to avoid processing the same signal twice.
+
+The plan combines role presets with full-mix differences. Limited EQ adjustments (up to ±1.5 dB added to the role curve) follow the low mids, presence and highs. Mix loudness shifts thresholds within ±5 dB and the crest difference adjusts ratios. The role sets pre-delay and decay. The side-energy difference trims the wet percentage within ±18% of its starting value. These heuristics cannot isolate instruments from a stereo render. Identical inputs still get the role presets. No track realignment, automatic mastering or limiter is applied.
+
+The command checks the Live version, target names, device order, bypass state, freeze status and automation references. It preserves relative media paths by writing beside the input and refuses existing destinations. Open the copy in Live, check media and plug-ins, then render the same range as `shaped.wav`. Check peaks and audition in mono and stereo.
+
+### 3. Compare synchronized renders
+
+```sh
+uv run openmix audition ../audio/dry.wav ../audio/shaped.wav --seconds 9 \
+  --auto 4 --reference ../audio/target.wav --player --out ../listening-test
+```
+
+Choose `--auto N` to divide the common duration into N regions and select a strong shared excerpt in each. The selector ranks complete non-overlapping windows by the quieter of the two RMS levels. Alternatively use `--start 15 --start 48 --start 92` for specific moments. The default is one excerpt from zero. A and B require aligned stereo renders with the same sample rate. The reference can be a different song.
+
+* Open `index.html` in a Web Audio browser for synchronized playback with a short crossfade. Use Space to play or pause, A and B to switch, and source times to jump. With `--reference`, expand the table for distances across both full renders. The HTML embeds both excerpts and works offline. Treat the file as private audio.
+* `A.wav` and `B.wav` contain matching excerpts in order. `AB.wav` alternates A then B for each pair with one second of silence between clips. `sections.json` includes offsets, gains expressed through input and target levels, and optional full-render measurements.
+* Each pair gets independent LUFS matching, 10 ms fades and at least 2 dB sample headroom. OpenMix only attenuates and checks the matched levels before 24-bit encoding. No alignment, resampling, boosting or limiting. Select 1–32 excerpts of 1–120 seconds. The embedded player accepts up to 120 seconds per side. Use a new directory each time.
+
+## Phase diagnostics
 
 ### Find related tracks across a song
 

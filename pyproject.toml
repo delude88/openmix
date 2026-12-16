@@ -1,7 +1,7 @@
 [project]
 name = "openmix-assistant"
-version = "0.2.0"
-description = "Local phase diagnostics and Ableton Live MCP session checks"
+version = "0.3.0"
+description = "Local reference analysis, Ableton Live mix shaping and level-matched auditions"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.29.1,<2",

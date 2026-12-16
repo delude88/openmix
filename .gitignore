@@ -24,3 +24,6 @@ Samples/
 Backup/
 local/
 reports/
+
+# Self-contained listening tests embed audio
+index.html
