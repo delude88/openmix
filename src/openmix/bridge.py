@@ -21,48 +21,50 @@ async def query(expected: Path | None = None, files: tuple[Path, Path] | None = 
         raise RuntimeError(
             "Install mcp-server-ableton-live and add its directory to PATH."
         )
-    async with stdio_client(StdioServerParameters(command=command)) as (read, write):
-        async with ClientSession(read, write) as client:
-            await client.initialize()
+    async with (
+        stdio_client(StdioServerParameters(command=command)) as (read, write),
+        ClientSession(read, write) as client,
+    ):
+        await client.initialize()
 
-            async def call(name, **args):
-                result = await client.call_tool(name, args)
-                if result.isError:
-                    raise RuntimeError(result.content[0].text)
-                return json.loads(result.content[0].text)
+        async def call(name, **args):
+            result = await client.call_tool(name, args)
+            if result.isError:
+                raise RuntimeError(result.content[0].text)
+            return json.loads(result.content[0].text)
 
-            if files:
-                a, b = (str(path.resolve(strict=True)) for path in files)
-                return await call("compare_audio_files", path_a=a, path_b=b)
-            info = await call("get_session_info", include_locators=True)
-            if expected:
-                check_set(info, expected)
-            snapshot = await call("get_session_snapshot")
-            after = await call("get_session_info")
-            if info.get("file_path") != after.get("file_path") or info[
-                "track_count"
-            ] != len(snapshot["tracks"]):
-                raise RuntimeError("Set changed during inspection. Retry.")
-            locators = info.get("locators", [])
-            if isinstance(locators, dict):
-                locators = locators.get("locators", [])
-            return {
-                "set_name": info.get("set_name"),
-                "live_version": info["live_version"],
-                "bridge_version": info["bridge_version"],
-                "track_count": info["track_count"],
-                "tempo": info["tempo"],
-                "playing": info["is_playing"],
-                "recording": info["record_mode"],
-                "locators": locators,
-                "tracks": [
-                    {
-                        k: t.get(k)
-                        for k in ("index", "name", "type", "muted", "armed", "soloed")
-                    }
-                    for t in snapshot["tracks"]
-                ],
-            }
+        if files:
+            a, b = (str(path.resolve(strict=True)) for path in files)
+            return await call("compare_audio_files", path_a=a, path_b=b)
+        info = await call("get_session_info", include_locators=True)
+        if expected:
+            check_set(info, expected)
+        snapshot = await call("get_session_snapshot")
+        after = await call("get_session_info")
+        if info.get("file_path") != after.get("file_path") or info[
+            "track_count"
+        ] != len(snapshot["tracks"]):
+            raise RuntimeError("Set changed during inspection. Retry.")
+        locators = info.get("locators", [])
+        if isinstance(locators, dict):
+            locators = locators.get("locators", [])
+        return {
+            "set_name": info.get("set_name"),
+            "live_version": info["live_version"],
+            "bridge_version": info["bridge_version"],
+            "track_count": info["track_count"],
+            "tempo": info["tempo"],
+            "playing": info["is_playing"],
+            "recording": info["record_mode"],
+            "locators": locators,
+            "tracks": [
+                {
+                    k: t.get(k)
+                    for k in ("index", "name", "type", "muted", "armed", "soloed")
+                }
+                for t in snapshot["tracks"]
+            ],
+        }
 
 
 def run_query(**kwargs):

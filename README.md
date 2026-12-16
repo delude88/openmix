@@ -1,6 +1,6 @@
 # OpenMix
 
-Local tools for checking a mix in Ableton Live and auditioning changes at equal loudness. OpenMix 0.1 is a Python command-line client. It can inspect the open set, measure timing differences between two microphones, compare audio files and build a stereo A/B reel.
+Local tools for checking a mix in Ableton Live and auditioning changes at equal loudness. OpenMix 0.2 is a Python command-line client. It can inspect the open set, measure timing differences between two microphones, compare audio files and build a stereo A/B reel.
 
 The Live integration uses [Ableton Live MCP](https://github.com/wstierhout/ableton-live-mcp) as a separate process. OpenMix itself only issues read requests. This release leaves mixing decisions and changes to the engineer. It does not record, edit or save Live sets.
 
@@ -23,6 +23,29 @@ uv run openmix audition before.wav after.wav --seconds 12 --out ../listening-tes
 ```
 
 Listen to `AB.wav` for twelve seconds of A, a second of silence, then twelve seconds of B. The separate `A.wav` and `B.wav` files also line up for instant switching. Both are stereo 24-bit PCM. The command applies 10 ms fades and uses integrated loudness to attenuate the louder excerpt, reserving 2 dB of sample peak headroom. It never boosts, limits, resamples or aligns the files. Sample headroom does not guarantee a true peak ceiling. Excerpts can be 1–120 seconds long.
+
+### Find related tracks across a song
+
+Export mono stems with **the same start, length and sample rate**. Preserve silence between clips. Use separate files for each microphone. Run the scan outside your public project data.
+
+```sh
+uv run openmix pairs ../stems/*.wav --details > ../pair-report.json
+```
+
+OpenMix compares each pair for every complete second in which both signals are active. It skips windows more than 18 dB below each track's strongest second or at or below −100 dBFS RMS. The lag search covers ±10 ms. For windows with a full-band absolute correlation peak of at least 0.55 it also checks 45–160 Hz and 250–1800 Hz. Band statistics therefore cover a subset of the full-band windows.
+
+Look up each zero-based `first` and `second` index in `files`. A positive lag means the second file arrives later. With `--details`, measurements include the starting second and triples of lag in samples, correlation at zero lag and signed correlation at the strongest absolute peak. The summary distinguishes the following cases.
+
+| Assessment | Interpretation |
+| --- | --- |
+| no_overlap | No usable windows in this band |
+| short_overlap | Fewer than three usable seconds |
+| weak_match | Median absolute peak below 0.65 |
+| variable | Mixed peak signs or a broad distribution of lags |
+| check_polarity | Stable lag with at least 90% negative peaks |
+| consistent | Stable lag with at least 90% positive peaks |
+
+These are screening heuristics. A consistent full-band match can still have different offsets in the lows and mids. Repeated notes can yield several peaks, and coincident passages on independent takes can resemble a shared source. Verify the recording setup, inspect individual sections and audition any change in mono. The command leaves the files untouched.
 
 ### Check two microphones
 

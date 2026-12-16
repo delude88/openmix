@@ -10,6 +10,13 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     live = commands.add_parser("live", help="Read the current Live set via MCP")
     live.add_argument("--expect", type=Path, help="Fail unless this exact set is open")
+    pairs = commands.add_parser(
+        "pairs", help="Scan aligned mono stems for shared sources"
+    )
+    pairs.add_argument("files", type=Path, nargs="+")
+    pairs.add_argument(
+        "--details", action="store_true", help="Include per-second measurements"
+    )
     for action, help_text in [
         ("compare", "Compare two files via Ableton Live MCP"),
         ("phase", "Measure lag between aligned mono files"),
@@ -29,7 +36,11 @@ def main():
             sub.add_argument("--seconds", type=float, required=True)
     args = parser.parse_args()
     try:
-        if args.action == "phase":
+        if args.action == "pairs":
+            from .pairs import scan
+
+            data = scan(args.files, args.details)
+        elif args.action == "phase":
             from .phase import analyze
 
             data = analyze(args.first, args.second, args.start, args.seconds)
